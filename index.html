@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#10121c">
+<title>けん玉 - KENDAMA CHALLENGE</title>
+<style>
+*{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#10121c;color:#fff;font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;touch-action:none}
+#game{display:block;width:100vw;height:100dvh;touch-action:none}
+#hud{position:fixed;top:env(safe-area-inset-top,12px);left:0;right:0;display:flex;align-items:flex-start;justify-content:space-between;padding:16px 18px;pointer-events:none;text-shadow:0 2px 8px #000}
+.panel{background:#111522bb;border:1px solid #ffffff38;border-radius:14px;padding:8px 13px;backdrop-filter:blur(8px);min-width:78px}
+.small{font-size:11px;letter-spacing:.18em;color:#e8c47e}.num{font-size:25px;font-weight:800;line-height:1.2}
+#scoreBox{text-align:center;border:0;background:transparent}#score{font-size:48px;letter-spacing:.02em}
+#pause{pointer-events:auto;border:1px solid #ffffff70;background:#171a28cc;color:#fff;border-radius:13px;width:44px;height:44px;font-size:19px}
+#hint{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 22px);transform:translateX(-50%);width:min(88vw,430px);text-align:center;background:#111522d9;border:1px solid #ffffff45;border-radius:16px;padding:13px 15px;color:#f7ead2;font-size:14px;line-height:1.55;box-shadow:0 10px 30px #0005}
+#toast{position:fixed;left:50%;top:35%;transform:translate(-50%,-50%) scale(.8);font-size:30px;font-weight:900;letter-spacing:.08em;color:#ffe0a1;text-shadow:0 3px 15px #000;opacity:0;transition:.18s;pointer-events:none}
+#toast.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#080b16b8;backdrop-filter:blur(8px);padding:24px}
+.modal{width:min(88vw,360px);text-align:center;background:linear-gradient(150deg,#24283a,#10131e);border:1px solid #ffffff40;border-radius:24px;padding:28px 22px;box-shadow:0 25px 80px #0009}
+h1{font-family:serif;font-size:42px;letter-spacing:.18em;margin:4px 0 0;color:#f7e9d2} .sub{font-size:11px;letter-spacing:.35em;color:#d7b77d;margin:0 0 25px}
+button.action{width:100%;border:0;border-radius:13px;padding:15px 12px;margin-top:12px;background:#f1dfc1;color:#191824;font-weight:800;font-size:16px}
+button.secondary{background:#ffffff12;color:#fff;border:1px solid #ffffff50}
+#overlay.hidden{display:none}
+#result{font-size:46px;font-weight:900;margin:10px 0;color:#f8e8ca}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div class="panel"><div class="small">BEST</div><div class="num" id="best">0回</div></div>
+ <div id="scoreBox"><div class="small">SCORE</div><div class="num" id="score">0</div></div>
+ <button id="pause" aria-label="pause">Ⅱ</button>
+</div>
+<div id="toast">GOOD!</div>
+<div id="hint">けん玉をタップして持ち、上下にスワイプ！<br>球を皿に乗せて連続成功を目指そう</div>
+<div id="overlay">
+ <div class="modal" id="startModal">
+  <h1>けん玉</h1><div class="sub">KENDAMA CHALLENGE</div>
+  <p style="color:#e6dccb;line-height:1.8;font-size:14px">けん玉をタップして構えよう。<br>画面を上方向にスワイプして球を弾き、<br>皿に乗せたら成功！</p>
+  <button class="action" id="start">▶ ゲームスタート</button>
+  <button class="action secondary" id="how">あそびかた</button>
+  <p id="howText" style="display:none;color:#cfc7bb;font-size:12px;line-height:1.7">① けん玉をタップして持つ<br>② 球の近くから上方向へスワイプ<br>③ 球が中央の皿に落ちれば成功！<br>連続成功記録を伸ばそう。</p>
+ </div>
+ <div class="modal" id="endModal" style="display:none">
+  <div class="small">GAME OVER</div><div id="result">0回</div><div style="color:#d9bd85">連続成功回数</div>
+  <button class="action" id="retry">↻ もう一度あそぶ</button>
+  <button class="action secondary" id="home">タイトルに戻る</button>
+ </div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score'),bestEl=document.getElementById('best'),overlay=document.getElementById('overlay'),toast=document.getElementById('toast');
+let W,H,dpr,score=0,best=+(localStorage.getItem('kendamaBest')||0),running=false,paused=false,held=false,ball,ken,swipe=null,last=0,toastTimer=0;
+bestEl.textContent=best+'回';
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ken={x:W*.5,y:H*.62,s:Math.min(W,H)*.001};if(!ball||!running)resetBall();draw()}
+addEventListener('resize',resize);
+function resetBall(){ball={x:W*.68,y:H*.43,vx:0,vy:0,r:Math.max(15,Math.min(W,H)*.027),state:'rest',age:0};}
+function wood(x,y,w,h){let g=ctx.createLinearGradient(x-w/2,0,x+w/2,0);g.addColorStop(0,'#754526');g.addColorStop(.22,'#d9a66a');g.addColorStop(.5,'#f0c58b');g.addColorStop(.78,'#bd8049');g.addColorStop(1,'#63391f');ctx.fillStyle=g;ctx.fillRect(x-w/2,y-h/2,w,h);ctx.strokeStyle='#4d2d20';ctx.lineWidth=2;ctx.strokeRect(x-w/2,y-h/2,w,h)}
+function drawBg(){let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#11182c');g.addColorStop(.55,'#252338');g.addColorStop(1,'#513c39');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // shoji
+ ctx.globalAlpha=.16;ctx.fillStyle='#d9c6a7';for(let i=0;i<5;i++){ctx.fillRect(i*W/5+8,H*.13,W/5-16,H*.34);ctx.fillStyle='#25253a';ctx.fillRect(i*W/5+14,H*.13+6,W/5-28,H*.34-12);ctx.fillStyle='#d9c6a7'}ctx.globalAlpha=1;
+ // floor
+ ctx.fillStyle='#382a2a';ctx.fillRect(0,H*.79,W,H*.21);ctx.strokeStyle='#9b7052';ctx.globalAlpha=.24;for(let y=H*.81;y<H;y+=18){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}ctx.globalAlpha=1;
+ // sakura silhouettes
+ for(let i=0;i<22;i++){let x=(i*83+27)%W,y=(i*47+65)%(H*.45);ctx.fillStyle=i%2?'#d69ab2':'#b9799b';ctx.globalAlpha=.13;ctx.beginPath();ctx.arc(x,y,3+(i%4),0,Math.PI*2);ctx.fill()}ctx.globalAlpha=1;
+}
+function drawKen(){let x=ken.x,y=ken.y,scale=Math.min(W,H)/700;
+ // string
+ ctx.strokeStyle='#e7d7c3';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x+18*scale,y+55*scale);ctx.quadraticCurveTo(x+95*scale,y+25*scale,ball.x,ball.y);ctx.stroke();
+ // handle
+ wood(x,y+100*scale,42*scale,220*scale);
+ // grip bands
+ ctx.fillStyle='#8a5934';ctx.fillRect(x-23*scale,y+175*scale,46*scale,9*scale);ctx.fillRect(x-23*scale,y+25*scale,46*scale,8*scale);
+ // cup crossbar and cups
+ let cy=y-12*scale;
+ ctx.fillStyle='#9b6339';ctx.beginPath();ctx.roundRect(x-103*scale,cy-27*scale,206*scale,80*scale,20*scale);ctx.fill();
+ let wg=ctx.createLinearGradient(x-100*scale,0,x+100*scale,0);wg.addColorStop(0,'#8b542e');wg.addColorStop(.5,'#e7b879');wg.addColorStop(1,'#8a512d');ctx.fillStyle=wg;ctx.beginPath();ctx.roundRect(x-101*scale,cy-31*scale,202*scale,76*scale,19*scale);ctx.fill();
+ ctx.strokeStyle='#4c2c20';ctx.lineWidth=2;ctx.stroke();
+ // cup lips
+ ctx.fillStyle='#d9a66b';ctx.beginPath();ctx.ellipse(x-76*scale,cy-25*scale,28*scale,9*scale,0,0,Math.PI*2);ctx.ellipse(x+76*scale,cy-25*scale,28*scale,9*scale,0,0,Math.PI*2);ctx.fill();
+ // spike
+ wood(x,y-73*scale,15*scale,55*scale);ctx.fillStyle='#e2b477';ctx.beginPath();ctx.moveTo(x-7*scale,y-100*scale);ctx.lineTo(x,y-119*scale);ctx.lineTo(x+7*scale,y-100*scale);ctx.fill();
+}
+function drawBall(){let r=ball.r,g=ctx.createRadialGradient(ball.x-r*.35,ball.y-r*.4,r*.1,ball.x,ball.y,r*1.15);g.addColorStop(0,'#ff7774');g.addColorStop(.45,'#d52e37');g.addColorStop(1,'#741c2c');ctx.fillStyle=g;ctx.beginPath();ctx.arc(ball.x,ball.y,r,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#4a1824';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#ffffff80';ctx.beginPath();ctx.ellipse(ball.x-r*.3,ball.y-r*.38,r*.22,r*.12,-.6,0,Math.PI*2);ctx.fill()}
+function draw(){if(!W)return;drawBg();drawKen();drawBall();if(held){ctx.strokeStyle='#f3d18e';ctx.lineWidth=2;ctx.setLineDash([5,7]);ctx.beginPath();ctx.arc(ken.x,ken.y-12,Math.min(W,H)*.19,0,Math.PI*2);ctx.stroke();ctx.setLineDash([])}}
+function woodenClack(){try{let ac=new (window.AudioContext||window.webkitAudioContext)();let t=ac.currentTime;
+ // Short woody impact: filtered noise transient plus two resonant wooden modes.
+ let n=ac.createBuffer(1,ac.sampleRate*.055,ac.sampleRate),d=n.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,3);
+ let src=ac.createBufferSource();src.buffer=n;let filt=ac.createBiquadFilter();filt.type='bandpass';filt.frequency.value=1050;filt.Q.value=1.1;let gain=ac.createGain();gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(.28,t+.003);gain.gain.exponentialRampToValueAtTime(.0001,t+.055);src.connect(filt).connect(gain).connect(ac.destination);src.start(t);src.stop(t+.06);
+ [390,620].forEach((f,i)=>{let o=ac.createOscillator(),g=ac.createGain();o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(i?.055:.09,t+.004);g.gain.exponentialRampToValueAtTime(.0001,t+.19);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.2)});setTimeout(()=>ac.close(),350)}catch(e){}}
+function showToast(s){toast.textContent=s;toast.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.classList.remove('show'),650)}
+function success(){score++;scoreEl.textContent=score;if(score>best){best=score;bestEl.textContent=best+'回';localStorage.setItem('kendamaBest',best)}woodenClack();showToast(score%5===0?'AMAZING!':'GOOD!');ball.state='caught';ball.age=0;ball.x=ken.x;ball.y=ken.y-47;ball.vx=0;ball.vy=0;setTimeout(()=>{if(running&&!paused)resetBall()},430)}
+function gameOver(){running=false;document.getElementById('startModal').style.display='none';document.getElementById('endModal').style.display='block';document.getElementById('result').textContent=score+'回';overlay.classList.remove('hidden')}
+function update(dt){if(!running||paused)return;if(ball.state==='flight'){ball.age+=dt;ball.vy+=1250*dt;ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;
+ let targetX=ken.x,targetY=ken.y-52;
+ // A successful catch is a gentle, centered descent into the big cup.
+ if(ball.vy>0&&ball.y>targetY-7&&ball.y<targetY+20&&Math.abs(ball.x-targetX)<58&&Math.abs(ball.vx)<390){success();return}
+ if(ball.y>H*.86||ball.x<-60||ball.x>W+60||ball.age>2.5){gameOver()}
+}}
+function loop(ts){let dt=Math.min((ts-last)/1000,.032)||0;last=ts;update(dt);draw();requestAnimationFrame(loop)}
+function point(e){let r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}}
+canvas.addEventListener('pointerdown',e=>{if(!running||paused)return;e.preventDefault();let p=point(e);swipe={x:p.x,y:p.y,t:performance.now()};held=true;});
+canvas.addEventListener('pointerup',e=>{if(!running||paused||!swipe)return;let p=point(e),dx=p.x-swipe.x,dy=p.y-swipe.y,ms=Math.max(50,performance.now()-swipe.t);held=false;
+ if(ball.state==='rest'&&Math.abs(dy)>24){let power=Math.min(1.6,Math.max(.55,Math.abs(dy)/110));ball.vx=dx/ms*520;ball.vy=-Math.min(1080,Math.max(650,Math.abs(dy)*5.1))*power;ball.state='flight';ball.age=0;}
+ swipe=null;});
+document.getElementById('start').onclick=()=>{score=0;scoreEl.textContent='0';resetBall();running=true;paused=false;overlay.classList.add('hidden');document.getElementById('startModal').style.display='block';document.getElementById('endModal').style.display='none';};
+document.getElementById('how').onclick=()=>{let x=document.getElementById('howText');x.style.display=x.style.display==='none'?'block':'none'};
+document.getElementById('retry').onclick=()=>document.getElementById('start').click();
+document.getElementById('home').onclick=()=>{running=false;document.getElementById('endModal').style.display='none';document.getElementById('startModal').style.display='block';overlay.classList.remove('hidden')};
+document.getElementById('pause').onclick=()=>{if(!running)return;paused=!paused;document.getElementById('pause').textContent=paused?'▶':'Ⅱ';if(paused){showToast('PAUSE')}};
+resize();requestAnimationFrame(loop);
+})();
+</script>
+</body></html>
